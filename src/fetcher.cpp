@@ -21,6 +21,8 @@ enum class Format : std::uint8_t {
   kRegReg,              // dst[7:4] | src[3:0]
   kRegImm4,             // imm4[7:4] | reg[3:0]
   kRegImm16,            // reg8, data16
+  kGprImm16,            // 0xF[7:4] | reg[3:0], data16
+  kGprMem,              // 0xF[7:4] | reg[3:0], mem16
   kRegMem,              // reg8, mem16
   kMemReg,              // mem16, reg8
   kRegIndirect,         // reg[7:4] | base[3:0] -> reg, [Rbase]
@@ -69,6 +71,7 @@ enum class Format : std::uint8_t {
   kBitClear,  // bit в opcode[7:4], half-word в byte1
   kBitRel,    // half-word в byte1, rel8 в byte2, bit в byte3[7:4]
   kBitField,  // bitoff в byte1, маска и данные в byte2/byte3
+  kBitBit,    // src word in byte1, dst word in byte2, src/dst bits in byte3
 
   kTrap,       // #trap в byte1 (номер * 2)
   kProtected,  // opcode, complement, opcode, opcode
@@ -258,6 +261,45 @@ const std::vector<Rule>& Rules() {
     result.push_back({0xFF, 0xA7, Mnemonic::kSrvwdt, Format::kProtected, 4,
                       CondSource::kNone});
     result.push_back({0xFF, 0xCC, Mnemonic::kNop, Format::kNone, 2,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0x87, Mnemonic::kIdle, Format::kProtected, 4,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0x97, Mnemonic::kPwrdn, Format::kProtected, 4,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0xB7, Mnemonic::kSrst, Format::kProtected, 4,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0xC6, Mnemonic::kScxt, Format::kRegImm16, 4,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0xD6, Mnemonic::kScxt, Format::kRegMem, 4,
+                      CondSource::kNone});
+
+    // C166S V1, 6-11..6-20: opcode QQ ZZ qz, destination first.
+    result.push_back({0xFF, 0x6A, Mnemonic::kBAnd, Format::kBitBit, 4,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0x2A, Mnemonic::kBCmp, Format::kBitBit, 4,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0x4A, Mnemonic::kBMov, Format::kBitBit, 4,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0x3A, Mnemonic::kBMovN, Format::kBitBit, 4,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0x5A, Mnemonic::kBOr, Format::kBitBit, 4,
+                      CondSource::kNone});
+    result.push_back({0xFF, 0x7A, Mnemonic::kBXor, Format::kBitBit, 4,
+                      CondSource::kNone});
+
+    // Compare-and-update long forms address only word GPRs (Fn).
+    const std::array<Mnemonic, 4> compare_operations{
+        Mnemonic::kCmpI1, Mnemonic::kCmpI2, Mnemonic::kCmpD1, Mnemonic::kCmpD2};
+    for (std::size_t i = 0; i < compare_operations.size(); ++i) {
+      const Byte base = static_cast<Byte>(0x80 + 0x10 * i);
+      result.push_back({0xFF, base, compare_operations[i], Format::kRegImm4, 2,
+                        CondSource::kNone});
+      result.push_back({0xFF, static_cast<Byte>(base + 2), compare_operations[i],
+                        Format::kGprMem, 4, CondSource::kNone});
+      result.push_back({0xFF, static_cast<Byte>(base + 6), compare_operations[i],
+                        Format::kGprImm16, 4, CondSource::kNone});
+    }
+    result.push_back({0xFF, 0x2B, Mnemonic::kPrior, Format::kRegReg, 2,
                       CondSource::kNone});
 
     // ALU.
@@ -517,6 +559,17 @@ Instruction Fetcher::Fetch(CodeAddress pc) {
       instruction.operands.push_back(MakeImmediate(word));
       return instruction;
 
+    case Format::kGprImm16:
+    case Format::kGprMem:
+      if (high != 0x0F) {
+        Invalid(pc, raw);
+      }
+      instruction.operands.push_back(MakeRegister(low));
+      instruction.operands.push_back(rule->format == Format::kGprImm16
+                                         ? MakeImmediate(word)
+                                         : MakeDirect(word));
+      return instruction;
+
     case Format::kRegMem:
       instruction.operands.push_back(MakeShortRegister(byte1));
       instruction.operands.push_back(MakeDirect(word));
@@ -764,6 +817,11 @@ Instruction Fetcher::Fetch(CodeAddress pc) {
       instruction.operands.push_back(MakeImmediate(raw[high_byte ? 3 : 2]));
       return instruction;
     }
+
+    case Format::kBitBit:
+      instruction.operands.push_back(MakeBitOperand(raw[2], LowNibble(raw[3])));
+      instruction.operands.push_back(MakeBitOperand(byte1, HighNibble(raw[3])));
+      return instruction;
 
     case Format::kBitRel: {
       if (LowNibble(raw[3]) != 0) {

@@ -9,6 +9,7 @@
 
 #include "exceptions.h"
 #include "fetcher.h"
+#include "operands.h"
 
 namespace {
 
@@ -130,6 +131,32 @@ void TestGoldenVectors() {
       {{0x0A, 0x86, 0x3F, 0x2E}, 4, "bfldl 0xFF0C, #0x002E, #0x003F"},
       {{0x1A, 0xF6, 0xF0, 0xAB}, 4, "bfldh 0xFFEC, #0x00F0, #0x00AB"},
       {{0xA7, 0x58, 0xA7, 0xA7}, 4, "srvwdt"},
+      {{0x87, 0x78, 0x87, 0x87}, 4, "idle"},
+      {{0x97, 0x68, 0x97, 0x97}, 4, "pwrdn"},
+      {{0xB7, 0x48, 0xB7, 0xB7}, 4, "srst"},
+      {{0xC6, 0x08, 0x00, 0xFA}, 4, "scxt CP, #0xFA00"},
+      {{0xD6, 0xF3, 0x00, 0x30}, 4, "scxt R3, 0x3000"},
+      {{0xC6, 0xE2, 0x34, 0x12}, 4, "scxt 0xFFC4, #0x1234"},
+      {{0xD6, 0x09, 0x00, 0x30}, 4, "scxt SP, 0x3000"},
+      {{0x6A, 0xF2, 0x00, 0xA3}, 4, "band 0xFD00.3, 0xFFE4.10"},
+      {{0x2A, 0x80, 0x7F, 0xF0}, 4, "bcmp 0xFDFE.0, 0xFF00.15"},
+      {{0x4A, 0x00, 0xFF, 0x1F}, 4, "bmov 0xFFFE.15, 0xFD00.1"},
+      {{0x3A, 0xEF, 0xF0, 0x29}, 4, "bmovn 0xFFE0.9, 0xFFDE.2"},
+      {{0x5A, 0xF1, 0xF2, 0x34}, 4, "bor 0xFFE4.4, 0xFFE2.3"},
+      {{0x7A, 0x86, 0x87, 0xB5}, 4, "bxor 0xFF0E.5, 0xFF0C.11"},
+      {{0x2B, 0x3F}, 2, "prior R3, R15"},
+      {{0x80, 0xF3}, 2, "cmpi1 R3, #0x000F"},
+      {{0x86, 0xF3, 0xFF, 0xFF}, 4, "cmpi1 R3, #0xFFFF"},
+      {{0x82, 0xF3, 0x00, 0x30}, 4, "cmpi1 R3, 0x3000"},
+      {{0x90, 0x0F}, 2, "cmpi2 R15, #0x0000"},
+      {{0x96, 0xFF, 0x00, 0x80}, 4, "cmpi2 R15, #0x8000"},
+      {{0x92, 0xFF, 0xFE, 0xFF}, 4, "cmpi2 R15, 0xFFFE"},
+      {{0xA0, 0x10}, 2, "cmpd1 R0, #0x0001"},
+      {{0xA6, 0xF0, 0x34, 0x12}, 4, "cmpd1 R0, #0x1234"},
+      {{0xA2, 0xF0, 0x00, 0x30}, 4, "cmpd1 R0, 0x3000"},
+      {{0xB0, 0x2E}, 2, "cmpd2 R14, #0x0002"},
+      {{0xB6, 0xFE, 0xFF, 0x00}, 4, "cmpd2 R14, #0x00FF"},
+      {{0xB2, 0xFE, 0x00, 0x30}, 4, "cmpd2 R14, 0x3000"},
       {{0xD1, 0x80}, 2, "extr #0x0001"},
       {{0xD1, 0x90}, 2, "extr #0x0002"},
       {{0xD1, 0xA0}, 2, "extr #0x0003"},
@@ -403,6 +430,9 @@ void TestErrors() {
       {0xA5, 0x5A, Mnemonic::kDiswdt},
       {0xA7, 0x58, Mnemonic::kSrvwdt},
       {0xB5, 0x4A, Mnemonic::kEinit},
+      {0x87, 0x78, Mnemonic::kIdle},
+      {0x97, 0x68, Mnemonic::kPwrdn},
+      {0xB7, 0x48, Mnemonic::kSrst},
   };
   for (const auto& test : protected_cases) {
     for (PhysicalAddress offset = 0; offset < 4; ++offset) {
@@ -443,6 +473,38 @@ void TestSegmentedFetch() {
   CHECK(ThrowsUnreadable([&] { (void)fetcher.Fetch({2, 0x100}); }));
 }
 
+void TestNewOperandEncodings() {
+  TestMachine machine;
+  Fetcher fetcher(machine);
+  // Every second byte: long compare forms require Fn, while short forms allow #data4.
+  for (Byte base : {0x80, 0x90, 0xA0, 0xB0}) {
+    for (unsigned field = 0; field < 256; ++field) {
+      Put(machine, kBase, {base, static_cast<Byte>(field)});
+      const auto short_form = fetcher.Fetch({0, kBase});
+      const auto* reg = dynamic_cast<const RegisterOperand*>(short_form.operands[0].get());
+      const auto* imm = dynamic_cast<const ImmediateOperand*>(short_form.operands[1].get());
+      CHECK(reg && reg->Id() == static_cast<RegisterId>(int(RegisterId::kR0) + (field & 15)));
+      CHECK(imm && imm->Value() == field >> 4);
+      for (unsigned offset : {2u, 6u}) {
+        Put(machine, kBase, {static_cast<Byte>(base + offset),
+                            static_cast<Byte>(field), 0x34, 0x12});
+        CHECK(ThrowsUnreadable([&] { (void)fetcher.Fetch({0, kBase}); }) == (field < 0xF0));
+      }
+    }
+  }
+  // Both bit indices span all 16 values and retain destination/source order.
+  for (Byte opcode : {0x6A, 0x2A, 0x4A, 0x3A, 0x5A, 0x7A}) {
+    for (unsigned bits = 0; bits < 256; ++bits) {
+      Put(machine, kBase, {opcode, 0x80, 0xF3, static_cast<Byte>(bits)});
+      const auto instruction = fetcher.Fetch({0, kBase});
+      const auto* dst = dynamic_cast<const BitOperand*>(instruction.operands[0].get());
+      const auto* src = dynamic_cast<const BitOperand*>(instruction.operands[1].get());
+      CHECK(dst && dst->WordAddress() == 0xFFE6 && dst->Bit() == (bits & 15));
+      CHECK(src && src->WordAddress() == 0xFF00 && src->Bit() == bits >> 4);
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -450,6 +512,7 @@ int main() {
   TestConditions();
   TestErrors();
   TestSegmentedFetch();
+  TestNewOperandEncodings();
 
   std::printf("\n%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
