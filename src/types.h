@@ -223,6 +223,7 @@ enum class ConditionCode : std::uint8_t {
 std::string ConditionCodeToString(ConditionCode condition);
 std::string MnemonicToString(Mnemonic mnemonic);
 std::string RegisterIdToString(RegisterId id);
+std::string ConditionCodeToString(ConditionCode condition);
 class Operand {
  public:
   virtual ~Operand() = default;
