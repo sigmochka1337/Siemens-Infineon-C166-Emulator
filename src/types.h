@@ -182,6 +182,21 @@ enum class Mnemonic {
   kBfldl,
   kBfldh,
   kEinit,
+  kBAnd,
+  kBCmp,
+  kBMov,
+  kBMovN,
+  kBOr,
+  kBXor,
+  kCmpD1,
+  kCmpD2,
+  kCmpI1,
+  kCmpI2,
+  kPrior,
+  kScxt,
+  kSrst,
+  kIdle,
+  kPwrdn,
 };
 
 // 4-битное поле условия C166. Имена — канонические; ассемблерные алиасы
