@@ -5,6 +5,7 @@
 
 namespace c166 {
 enum class TrapClass { kSoftware, kA, kB };
+enum class CpuMode { kRunning, kIdle, kPowerDown };
 
 struct InstructionSequence {
   Mnemonic prefix = Mnemonic::kNop;
@@ -21,5 +22,6 @@ struct CpuState {
   InstructionSequence sequence;
   std::array<std::optional<Word>, 4> previous_pages{};
   std::vector<TrapClass> trap_frames;
+  CpuMode mode = CpuMode::kRunning;
 };
 }  // namespace c166

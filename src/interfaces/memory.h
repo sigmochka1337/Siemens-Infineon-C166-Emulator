@@ -21,6 +21,15 @@ class IMachine {
   CpuState& Cpu() { return cpu_; }
   const CpuState& Cpu() const { return cpu_; }
 
+  bool NmiPinLow() const { return nmi_pin_low_; }
+  void SetNmiPinLow(bool low) {
+    const bool falling_edge = low && !nmi_pin_low_;
+    nmi_pin_low_ = low;
+    if (falling_edge && cpu_.mode != CpuMode::kPowerDown) {
+      WriteRegister(RegisterId::kTFR, ReadRegister(RegisterId::kTFR) | tfr::kNmi);
+    }
+  }
+
   PhysicalAddress ResolveOperand(LogicalAddress address) {
     const auto& sequence = cpu_.sequence;
     if (sequence.prefix == Mnemonic::kExts || sequence.prefix == Mnemonic::kExtsr)
@@ -56,5 +65,6 @@ class IMachine {
 
  private:
   CpuState cpu_;
+  bool nmi_pin_low_ = false;
 };
 }  // namespace c166
