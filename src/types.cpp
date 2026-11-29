@@ -126,6 +126,36 @@ std::string MnemonicToString(Mnemonic mnemonic) {
       return "diswdt";
     case Mnemonic::kEinit:
       return "einit";
+    case Mnemonic::kBAnd:
+      return "band";
+    case Mnemonic::kBCmp:
+      return "bcmp";
+    case Mnemonic::kBMov:
+      return "bmov";
+    case Mnemonic::kBMovN:
+      return "bmovn";
+    case Mnemonic::kBOr:
+      return "bor";
+    case Mnemonic::kBXor:
+      return "bxor";
+    case Mnemonic::kCmpD1:
+      return "cmpd1";
+    case Mnemonic::kCmpD2:
+      return "cmpd2";
+    case Mnemonic::kCmpI1:
+      return "cmpi1";
+    case Mnemonic::kCmpI2:
+      return "cmpi2";
+    case Mnemonic::kPrior:
+      return "prior";
+    case Mnemonic::kScxt:
+      return "scxt";
+    case Mnemonic::kSrst:
+      return "srst";
+    case Mnemonic::kIdle:
+      return "idle";
+    case Mnemonic::kPwrdn:
+      return "pwrdn";
     case Mnemonic::kExts:
       return "exts";
     case Mnemonic::kExtp:

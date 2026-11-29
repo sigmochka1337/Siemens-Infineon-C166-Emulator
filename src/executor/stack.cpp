@@ -83,6 +83,20 @@ bool Stack::Pop(const RegisterOperand* dst) {
   return true;
 }
 
+bool Stack::Scxt(const Operand* dst, const Operand* src) {
+  const auto* target = dynamic_cast<const RegisterOperand*>(dst);
+  const auto* immediate = dynamic_cast<const ImmediateOperand*>(src);
+  const auto* memory = dynamic_cast<const DirectMemoryOperand*>(src);
+  if (!target || !IsWordRegister(target->Id()) || (!immediate && !memory)) return false;
+
+  const Word previous = machine_.ReadShortRegister(target->Id());
+  const Word value =
+      immediate ? immediate->Value() : machine_.Read16(machine_.ResolveOperand(memory->Address()));
+  PushWord(previous);
+  machine_.WriteShortRegister(target->Id(), value);
+  return true;
+}
+
 // ---------------------
 // ------- CALLA -------
 // ---------------------
@@ -340,7 +354,9 @@ void Stack::EnterTrap(Word vector, TrapClass kind) {
   PushWord(saved_psw);
   if (segmented) PushWord(return_address.segment);
   PushWord(return_address.offset);
-  machine_.Cpu().trap_frames.push_back(kind);
+  auto& cpu = machine_.Cpu();
+  cpu.trap_frames.push_back(kind);
+  cpu.mode = CpuMode::kRunning;
   if (kind != TrapClass::kSoftware)
     machine_.WriteRegister(RegisterId::kPSW, saved_psw | psw::kPriorityMask);
   machine_.SetPC({0, vector});

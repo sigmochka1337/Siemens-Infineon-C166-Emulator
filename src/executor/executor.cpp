@@ -104,6 +104,20 @@ bool IsPrefix(Mnemonic op) {
          op == Mnemonic::kExtpr || op == Mnemonic::kExts || op == Mnemonic::kExtsr;
 }
 
+bool IsProtectedInstruction(Mnemonic mnemonic) {
+  switch (mnemonic) {
+    case Mnemonic::kEinit:
+    case Mnemonic::kDiswdt:
+    case Mnemonic::kSrvwdt:
+    case Mnemonic::kSrst:
+    case Mnemonic::kIdle:
+    case Mnemonic::kPwrdn:
+      return true;
+    default:
+      return false;
+  }
+}
+
 void BeginSequence(const Instruction& instruction, Helper& helper, IMachine& machine) {
   const Mnemonic op = instruction.mnemonic;
   const bool address_override = op != Mnemonic::kAtomic && op != Mnemonic::kExtr;
@@ -136,8 +150,17 @@ std::array<Word, 4> ReadPages(const IMachine& machine) {
 }  // namespace
 
 void Executor::Execute(const Instruction& instruction) {
-  const CodeAddress start = machine_.GetPC();
   auto& cpu = machine_.Cpu();
+  if (cpu.mode == CpuMode::kPowerDown) return;
+  if (cpu.mode == CpuMode::kIdle) {
+    if (machine_.ReadRegister(RegisterId::kTFR) & tfr::kNmi) {
+      cpu.mode = CpuMode::kRunning;
+      stack_.ServiceTraps();
+    }
+    return;
+  }
+
+  const CodeAddress start = machine_.GetPC();
   const auto pages = ReadPages(machine_);
   Word deferred_flags = 0;
   try {
@@ -151,6 +174,10 @@ void Executor::Execute(const Instruction& instruction) {
   } catch (const IllegalWordOperandAccess&) {
     stack_.RequestTrap(tfr::kIllegalWordOperand);
   }
+
+  // Reset has already cleared the execution state. Do not restore the pre-reset DPPs.
+  if (instruction.mnemonic == Mnemonic::kSrst && !instruction.protection_fault) return;
+  if (cpu.mode == CpuMode::kPowerDown) return;
 
   const auto updated = ReadPages(machine_);
   for (size_t i = 0; i < pages.size(); ++i) {
@@ -178,10 +205,7 @@ Word Executor::ExecuteInstruction(const Instruction& instruction) {
     if (!operand) throw InvalidInstruction(instruction);
   }
   if (instruction.protection_fault) {
-    if (instruction.mnemonic != Mnemonic::kSrvwdt && instruction.mnemonic != Mnemonic::kDiswdt &&
-        instruction.mnemonic != Mnemonic::kEinit) {
-      throw InvalidInstruction(instruction);
-    }
+    if (!IsProtectedInstruction(instruction.mnemonic)) throw InvalidInstruction(instruction);
     helper.ValidateFormat(0, 4);
     stack_.RequestTrap(tfr::kProtectionFault);
     return 0;
@@ -203,6 +227,18 @@ Word Executor::ExecuteInstruction(const Instruction& instruction) {
     case Mnemonic::kSrvwdt:
       helper.ValidateFormat(0, 4);
       machine_.ServiceWatchdog();
+      break;
+    case Mnemonic::kSrst:
+      helper.ValidateFormat(0, 4);
+      machine_.Reset();
+      break;
+    case Mnemonic::kIdle:
+      helper.ValidateFormat(0, 4);
+      machine_.Cpu().mode = CpuMode::kIdle;
+      break;
+    case Mnemonic::kPwrdn:
+      helper.ValidateFormat(0, 4);
+      if (machine_.NmiPinLow()) machine_.Cpu().mode = CpuMode::kPowerDown;
       break;
     case Mnemonic::kAtomic:
     case Mnemonic::kExtr:
@@ -226,6 +262,23 @@ Word Executor::ExecuteInstruction(const Instruction& instruction) {
       if (alu_.Compare(byte, instruction.size, helper[0], helper[1])) break;
       throw InvalidInstruction(instruction);
     }
+    case Mnemonic::kCmpD1:
+    case Mnemonic::kCmpD2:
+    case Mnemonic::kCmpI1:
+    case Mnemonic::kCmpI2: {
+      helper.ValidateFormat(2, instruction.size == 2 ? 2 : 4);
+      const auto op = instruction.mnemonic;
+      const bool decrement = op == Mnemonic::kCmpD1 || op == Mnemonic::kCmpD2;
+      const int step = op == Mnemonic::kCmpD2 || op == Mnemonic::kCmpI2 ? 2 : 1;
+      if (alu_.CompareAndUpdate(instruction.size, helper[0], helper[1], decrement ? -step : step)) {
+        break;
+      }
+      throw InvalidInstruction(instruction);
+    }
+    case Mnemonic::kPrior:
+      helper.ValidateFormat(2, 2);
+      if (alu_.Prior(helper[0], helper[1])) break;
+      throw InvalidInstruction(instruction);
     case Mnemonic::kNegB:
       helper.ValidateFormat(1, 2);
       if (alu_.Negb(helper[0])) break;
@@ -382,6 +435,15 @@ Word Executor::ExecuteInstruction(const Instruction& instruction) {
       if (bits_.SetBit(helper[0], instruction.mnemonic == Mnemonic::kBSet)) break;
       throw InvalidInstruction(instruction);
     }
+    case Mnemonic::kBAnd:
+    case Mnemonic::kBCmp:
+    case Mnemonic::kBMov:
+    case Mnemonic::kBMovN:
+    case Mnemonic::kBOr:
+    case Mnemonic::kBXor:
+      helper.ValidateFormat(2, 4);
+      if (bits_.CombineBits(instruction.mnemonic, helper[0], helper[1])) break;
+      throw InvalidInstruction(instruction);
 
     case Mnemonic::kBfldl:
     case Mnemonic::kBfldh:
@@ -405,6 +467,10 @@ Word Executor::ExecuteInstruction(const Instruction& instruction) {
       if (stack_.Pop(helper[0])) break;
       throw InvalidInstruction(instruction);
     }
+    case Mnemonic::kScxt:
+      helper.ValidateFormat(2, 4);
+      if (stack_.Scxt(helper[0], helper[1])) break;
+      throw InvalidInstruction(instruction);
 
     case Mnemonic::kCallA: {
       helper.ValidateOperandsSize(1);

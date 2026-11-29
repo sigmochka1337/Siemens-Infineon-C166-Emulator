@@ -1,5 +1,7 @@
 #include "executor/alu.h"
 
+#include <bit>
+
 #include "executor/binary_operand.h"
 
 namespace c166 {
@@ -864,6 +866,38 @@ bool ALU::Compare(bool byte, Byte size, const Operand* dst, const Operand* src) 
     Subb(static_cast<Byte>(left), static_cast<Byte>(*right));
   else
     Sub(left, *right);
+  return true;
+}
+
+bool ALU::CompareAndUpdate(Byte size, const Operand* dst, const Operand* src, int delta) {
+  const auto* reg = dynamic_cast<const RegisterOperand*>(dst);
+  if (!reg || !IsWordGpr(reg->Id())) return false;
+
+  std::optional<Word> right;
+  if (size == 2) {
+    const auto* immediate = dynamic_cast<const ImmediateOperand*>(src);
+    if (!immediate || immediate->Value() > 0xF) return false;
+    right = immediate->Value();
+  } else {
+    right = ReadBinarySource(machine_, src, size, false, true);
+  }
+  if (!right) return false;
+
+  const Word left = machine_.ReadRegister(reg->Id());
+  Sub(left, *right);
+  machine_.WriteRegister(reg->Id(), static_cast<Word>(left + delta));
+  return true;
+}
+
+bool ALU::Prior(const Operand* dst, const Operand* src) {
+  const auto* target = dynamic_cast<const RegisterOperand*>(dst);
+  const auto* source = dynamic_cast<const RegisterOperand*>(src);
+  if (!target || !source || !IsWordGpr(target->Id()) || !IsWordGpr(source->Id())) return false;
+
+  const Word value = machine_.ReadRegister(source->Id());
+  const Word flags = machine_.ReadRegister(RegisterId::kPSW) & ~psw::kConditionMask;
+  machine_.WriteRegister(RegisterId::kPSW, flags | (value == 0 ? psw::kZ : 0));
+  machine_.WriteRegister(target->Id(), value == 0 ? 0 : std::countl_zero(value));
   return true;
 }
 

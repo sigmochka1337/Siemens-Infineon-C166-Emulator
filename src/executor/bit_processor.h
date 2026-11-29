@@ -13,6 +13,7 @@ class BitProcessor {
   bool Complement(Mnemonic operation, const Operand* dst);
   bool Shift(Mnemonic operation, const Operand* dst, const Operand* count);
   bool SetBit(const Operand* dst, bool value);
+  bool CombineBits(Mnemonic operation, const Operand* dst, const Operand* src);
   bool ModifyBitField(bool high_byte, const Operand* dst, const Operand* mask, const Operand* data);
 
  private:

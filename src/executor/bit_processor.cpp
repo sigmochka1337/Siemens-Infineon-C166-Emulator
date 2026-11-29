@@ -159,6 +159,46 @@ bool BitProcessor::SetBit(const Operand* dst, bool value) {
   return true;
 }
 
+bool BitProcessor::CombineBits(Mnemonic operation, const Operand* dst, const Operand* src) {
+  const auto target = ReadAddressedBit(machine_, dst);
+  const auto source = ReadAddressedBit(machine_, src);
+  if (!target || !source) return false;
+
+  const bool right = source->IsSet();
+  if (operation == Mnemonic::kBMov || operation == Mnemonic::kBMovN) {
+    source->UpdateFlags(machine_);
+    target->Write(machine_, operation == Mnemonic::kBMov ? right : !right);
+    return true;
+  }
+
+  const bool left = target->IsSet();
+  const bool bit_and = left && right;
+  const bool bit_or = left || right;
+  const bool bit_xor = left != right;
+  std::optional<bool> result;
+  switch (operation) {
+    case Mnemonic::kBAnd:
+      result = bit_and;
+      break;
+    case Mnemonic::kBOr:
+      result = bit_or;
+      break;
+    case Mnemonic::kBXor:
+      result = bit_xor;
+      break;
+    case Mnemonic::kBCmp:
+      break;
+    default:
+      return false;
+  }
+
+  Word flags = machine_.ReadRegister(RegisterId::kPSW) & ~psw::kConditionMask;
+  flags |= (bit_and ? psw::kC : 0) | (bit_or ? psw::kV : psw::kZ) | (bit_xor ? psw::kN : 0);
+  machine_.WriteRegister(RegisterId::kPSW, flags);
+  if (result.has_value()) target->Write(machine_, *result);
+  return true;
+}
+
 bool BitProcessor::ModifyBitField(bool high_byte, const Operand* dst, const Operand* mask,
                                   const Operand* data) {
   const auto* target = dynamic_cast<const BitWordOperand*>(dst);

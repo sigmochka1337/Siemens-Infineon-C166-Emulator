@@ -11,6 +11,7 @@ class Stack {
 
   bool Push(const Operand* src);
   bool Pop(const Operand* dst);
+  bool Scxt(const Operand* dst, const Operand* src);
 
   bool Calla(ConditionCode condition, const Operand* address);
   bool Calli(ConditionCode condition, const Operand* address);

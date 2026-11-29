@@ -109,4 +109,14 @@ inline void CheckTrap(Checks& checks, const Machine& machine, const RawMemory& r
                kInitialPsw & kPriorityMask);
 }
 
+inline void CheckProtectionFault(Checks& checks, Executor& executor, Machine& machine,
+                                 const RawMemory& raw, Mnemonic mnemonic) {
+  Prepare(machine);
+  Instruction malformed{mnemonic, std::nullopt, {}, 4};
+  malformed.protection_fault = true;
+  executor.Execute(malformed);
+  CheckTrap(checks, machine, raw, 0, 0x0008);
+  if (machine.Cpu().mode != CpuMode::kRunning) checks.Fail("CPU did not enter the trap handler");
+}
+
 }  // namespace c166::test

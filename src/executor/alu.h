@@ -21,6 +21,8 @@ class ALU {
   bool Neg(const Operand* dst);
   bool Negb(const Operand* dst);
   bool Compare(bool byte, Byte size, const Operand* dst, const Operand* src);
+  bool CompareAndUpdate(Byte size, const Operand* dst, const Operand* src, int delta);
+  bool Prior(const Operand* dst, const Operand* src);
   bool Multiply(bool signed_product, const Operand* first, const Operand* second);
   bool Divide(Mnemonic op, const Operand* divisor);
 
