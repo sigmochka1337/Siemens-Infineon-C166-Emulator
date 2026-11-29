@@ -15,8 +15,6 @@ class DebuggerCli {
   IDebugger& debugger_;
   std::istream& in_;
   std::ostream& out_;
-  void PrintState(std::ostream& out) const;
-  std::vector<std::string> history_;
-  bool trace_instructions_ = false;
+  void PrintState() const;
 };
 }  // namespace c166

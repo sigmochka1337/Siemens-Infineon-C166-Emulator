@@ -2,7 +2,6 @@
 
 #include <exception>
 #include <format>
-#include <fstream>
 #include <iostream>
 #include <sstream>
 namespace c166 {
@@ -14,9 +13,6 @@ void DebuggerCli::Loop() {
     out_ << "(c166) " << std::flush;
     if (!std::getline(in_, line)) {
       break;
-    }
-    if (!line.empty() && line != "history" && line != "h") {
-      history_.push_back(line);
     }
     if (!Handle(line)) {
       break;
@@ -38,20 +34,13 @@ bool DebuggerCli::Handle(const std::string& line) {
         count = 1;
       }
       for (int i = 0; i < count; i++) {
-        if (trace_instructions_) {
-          out_ << debugger_.NextInstructionToString() << "\n";
-        }
         debugger_.Step();
       }
       out_ << "ok\n";
-    } else if (command == "history" || command == "h") {
-      for (size_t i = 0; i < history_.size(); i++) {
-        out_ << std::format("{:3}: {}\n", i, history_[i]);
-      }
-    } else if (command == "si") {
+    } else if (command == "si" || command == "step-in") {
       debugger_.StepIn();
       out_ << "ok\n";
-    } else if (command == "so") {
+    } else if (command == "so" || command == "step-out") {
       debugger_.StepOut();
       out_ << "ok\n";
     } else if (command == "run" || command == "r") {
@@ -95,19 +84,27 @@ bool DebuggerCli::Handle(const std::string& line) {
     } else if (command == "show" || command == "i") {
       out_ << debugger_.NextInstructionToString() << "\n";
     } else if (command == "trace" || command == "t") {
-      PrintState(out_);
+      PrintState();
     } else if (command == "dump") {
-      std::string filename;
-      if (input >> filename) {
-        std::ofstream file(filename);
-        if (file.is_open()) {
-          PrintState(file);
-          out_ << "trace dumped to " << filename << "\n";
-        } else {
-          out_ << "error: could not open file\n";
+      PrintState();
+      Snapshot snapshot = debugger_.Trace();
+      Word sp = 0, stkun = 0;
+      for (const auto& [id, value] : snapshot.registers) {
+        if (id == RegisterId::kSP) {
+          sp = value;
         }
-      } else {
-        out_ << "usage: dump <filename>\n";
+        if (id == RegisterId::kSTKUN) {
+          stkun = value;
+        }
+      }
+      out_ << std::format("STACK DUMP (from SP = 0x{:04X} to STKUN = 0x{:04x})\n", sp, stkun);
+      for (Word addr = sp; addr < stkun; addr += 2) {
+        try {
+          Word val = debugger_.LogicalRead16(addr);
+          out_ << std::format("0x{:04X}: 0x{:04X}\n", addr, val);
+        } catch (...) {
+          out_ << std::format("0x{:04X}: <error>\n", addr);
+        }
       }
     } else if (command == "set") {
       std::string reg_str;
@@ -131,74 +128,73 @@ bool DebuggerCli::Handle(const std::string& line) {
       } else {
         out_ << "usage: set <reg_name> <hex_value>\n";
       }
-    } else if (command == "xp") {
+    } else if (command == "read") {
       PhysicalAddress address = 0;
       if (input >> std::hex >> address) {
         Word value = debugger_.PhysicalRead16(address);
         out_ << std::format("phys[0x{:06X}] = 0x{:04X}\n", address, value);
       } else {
-        out_ << "usage: xp <hex address>\n";
+        out_ << "usage: read <hex address>\n";
       }
-    } else if (command == "xl") {
+    } else if (command == "read-log" || command == "rl") {
       LogicalAddress address = 0;
       if (input >> std::hex >> address) {
         Word value = debugger_.LogicalRead16(address);
         out_ << std::format("log[0x{:04X}] = 0x{:04X}\n", address, value);
       } else {
-        out_ << "usage: xl <hex address>\n";
+        out_ << "usage: read-log <hex address>\n";
       }
-    } else if (command == "wp") {
+    } else if (command == "write" || command == "wr") {
       PhysicalAddress address = 0;
       Word value = 0;
       if (input >> std::hex >> address >> value) {
         debugger_.PhysicalWrite16(address, value);
         out_ << "written\n";
       } else {
-        out_ << "usage: wp <hex address> <hex value>\n";
+        out_ << "usage: write <hex address> <hex value>\n";
       }
-    } else if (command == "wl") {
+    } else if (command == "write-log" || command == "wl") {
       LogicalAddress address = 0;
       Word value = 0;
       if (input >> std::hex >> address >> value) {
         debugger_.LogicalWrite16(address, value);
         out_ << "written\n";
       } else {
-        out_ << "usage: wl <hex address> <hex value>\n";
+        out_ << "usage: write-log <hex address> <hex value>\n";
       }
     } else {
       out_ << "commands:\n"
-              "step (s) [count]      - execute instructions\n"
-              "si / so               - step in / step out\n"
-              "run (r)               - run until breakpoint\n"
-              "break (b) [addr]      - add/list breakpoints\n"
-              "delete (d) <index>    - remove breakpoint\n"
-              "show (i)              - show next instruction\n"
-              "trace (t)             - dump registers to console\n"
-              "dump <file>           - save registers to file\n"
-              "set <reg> <val>       - modify register\n"
-              "xp <addr>             - read physical memory\n"
-              "xl <addr>             - read logical memory\n"
-              "wp <addr> <val>       - write physical memory\n"
-              "wl <addr> <val>       - write logical memory\n"
-              "history (h)           - show command history\n"
-              "quit (q)              - exit debugger\n";
+              "step (s) [count]       - execute instructions\n"
+              "si / so                - step in / step out\n"
+              "run (r)                - run until breakpoint\n"
+              "break (b) [addr]       - add/list breakpoints\n"
+              "delete (d) <index>     - remove breakpoint\n"
+              "show (i)               - show next instruction\n"
+              "trace (t)              - dump registers to console\n"
+              "dump                   - show registers and stack memory\n"
+              "set <reg> <val>        - modify register\n"
+              "read <addr>            - read physical memory\n"
+              "read-log <addr>        - read logical memory\n"
+              "write <addr> <val>     - write physical memory\n"
+              "write-log <addr> <val> - write logical memory\n"
+              "quit (q)               - exit debugger\n";
     }
   } catch (const std::exception& e) {
     out_ << "error: " << e.what() << "\n";
   }
   return true;
 }
-void DebuggerCli::PrintState(std::ostream& out) const {
+void DebuggerCli::PrintState() const {
   Snapshot snapshot = debugger_.Trace();
-  out << std::format("PC  = 0x{:06X}\n", snapshot.pc.ToPhysicalAddress());
-  out << std::format("PSW = 0x{:04X}\n", snapshot.psw);
-  out << std::format("N={} C={} V={} Z={} E={}\n", (snapshot.psw & psw::kN) != 0 ? 1 : 0,
-                     (snapshot.psw & psw::kC) != 0 ? 1 : 0, (snapshot.psw & psw::kV) != 0 ? 1 : 0,
-                     (snapshot.psw & psw::kZ) != 0 ? 1 : 0, (snapshot.psw & psw::kE) != 0 ? 1 : 0);
+  out_ << std::format("PC  = 0x{:06X}\n", snapshot.pc.ToPhysicalAddress());
+  out_ << std::format("PSW = 0x{:04X}\n", snapshot.psw);
+  out_ << std::format("N={} C={} V={} Z={} E={}\n", (snapshot.psw & psw::kN) != 0 ? 1 : 0,
+                      (snapshot.psw & psw::kC) != 0 ? 1 : 0, (snapshot.psw & psw::kV) != 0 ? 1 : 0,
+                      (snapshot.psw & psw::kZ) != 0 ? 1 : 0, (snapshot.psw & psw::kE) != 0 ? 1 : 0);
   Word sp = 0;
   Word stkun = 0;
   for (const auto& [id, value] : snapshot.registers) {
-    out << std::format("{} = 0x{:04X}\n", RegisterIdToString(id), value);
+    out_ << std::format("{} = 0x{:04X}\n", RegisterIdToString(id), value);
     if (id == RegisterId::kSP) {
       sp = value;
     }
@@ -207,6 +203,6 @@ void DebuggerCli::PrintState(std::ostream& out) const {
     }
   }
   int stack_words = stkun >= sp ? (stkun - sp) / 2 : 0;
-  out << std::format("stack size: {} words\n", stack_words);
+  out_ << std::format("stack size: {} words\n", stack_words);
 }
 }  // namespace c166
